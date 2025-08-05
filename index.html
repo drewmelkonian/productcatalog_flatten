@@ -1,0 +1,583 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Data Flattener 3000</title>
+    <!-- CDN for Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- CDNs for React and ReactDOM -->
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <!-- CDN for Babel to transpile JSX in the browser -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <!-- CDN for SheetJS (xlsx) library -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+
+    <!-- Tailwind CSS configuration for Inter font and rounded corners -->
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+        body {
+            font-family: 'Inter', sans-serif;
+        }
+        .rounded-box {
+            border-radius: 16px; /* Larger rounded corners */
+        }
+        .input-field {
+            background-color: #2a3040; /* Darker input background */
+            border: 1px solid #4a5568; /* Subtle border */
+            color: #e2e8f0; /* Light text color */
+            padding: 0.75rem;
+            border-radius: 8px;
+            transition: all 0.2s ease-in-out;
+        }
+        .input-field:focus {
+            outline: none;
+            border-color: #6366f1; /* Focus border color */
+            box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.5); /* Focus glow */
+        }
+
+        .btn-primary {
+            background-image: linear-gradient(to right, #6366f1, #8b5cf6); /* Purple to Blue */
+            box-shadow: 0 4px 15px rgba(99, 102, 241, 0.4); /* Stronger shadow */
+            transition: all 0.3s ease-in-out;
+            font-weight: 600;
+            letter-spacing: 0.05em;
+        }
+        .btn-primary:hover {
+            transform: translateY(-3px) scale(1.02);
+            box-shadow: 0 8px 20px rgba(99, 102, 241, 0.6);
+        }
+        .btn-primary:active {
+            transform: translateY(-1px) scale(0.98);
+            box-shadow: 0 2px 5px rgba(99, 102, 241, 0.3);
+        }
+
+        .btn-secondary {
+            background-image: linear-gradient(to right, #3b82f6, #06b6d4); /* Blue to Cyan */
+            box-shadow: 0 4px 15px rgba(59, 130, 246, 0.4);
+            transition: all 0.3s ease-in-out;
+            font-weight: 600;
+            letter-spacing: 0.05em;
+        }
+        .btn-secondary:hover {
+            transform: translateY(-3px) scale(1.02);
+            box-shadow: 0 8px 20px rgba(59, 130, 246, 0.6);
+        }
+        .btn-secondary:active {
+            transform: translateY(-1px) scale(0.98);
+            box-shadow: 0 2px 5px rgba(59, 130, 246, 0.3);
+        }
+        .btn-secondary.pulsing {
+            animation: pulse-glow 1.5s infinite ease-in-out;
+        }
+
+        @keyframes pulse-glow {
+            0% { box-shadow: 0 0 0 0 rgba(59, 130, 246, 0.7); }
+            70% { box-shadow: 0 0 0 10px rgba(59, 130, 246, 0); }
+            100% { box-shadow: 0 0 0 0 rgba(59, 130, 246, 0); }
+        }
+
+        .message-info {
+            background-color: rgba(63, 81, 181, 0.2); /* Indigo-ish */
+            color: #a78bfa; /* Light purple */
+            border: 1px solid rgba(99, 102, 241, 0.4);
+        }
+        .message-success {
+            background-color: rgba(16, 185, 129, 0.2); /* Green-ish */
+            color: #34d399; /* Light green */
+            border: 1px solid rgba(16, 185, 129, 0.4);
+        }
+        .message-error {
+            background-color: rgba(239, 68, 68, 0.2); /* Red-ish */
+            color: #ef4444; /* Light red */
+            border: 1px solid rgba(239, 68, 68, 0.4);
+        }
+        .message-loading {
+            background-color: rgba(251, 191, 36, 0.2); /* Yellow-ish */
+            color: #facc15; /* Light yellow */
+            border: 1px solid rgba(251, 191, 36, 0.4);
+        }
+    </style>
+</head>
+<body class="min-h-screen bg-gradient-to-br from-gray-900 to-blue-950 flex items-center justify-center p-4 font-inter text-gray-100">
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useCallback, useEffect } = React;
+
+        const App = () => {
+            const [excelFile, setExcelFile] = useState(null);
+            const [jsonColumn1Name, setJsonColumn1Name] = useState('');
+            const [jsonColumn2Name, setJsonColumn2Name] = useState('');
+            const [excelHeaders, setExcelHeaders] = useState([]);
+            const [processedData, setProcessedData] = useState([]);
+            const [message, setMessage] = useState('');
+            const [isLoading, setIsLoading] = useState(false);
+            const [isXLSXReady, setIsXLSXReady] = useState(false);
+            const [finalOutputHeaders, setFinalOutputHeaders] = useState([]);
+
+            useEffect(() => {
+                if (typeof window.XLSX !== 'undefined') {
+                    setIsXLSXReady(true);
+                    setMessage('XLSX library loaded successfully.');
+                }
+            }, []);
+
+            const flattenJson = useCallback((obj, prefix = '') => {
+                let resultRows = [{}];
+                const generatedHeaders = new Set();
+
+                for (const key in obj) {
+                    if (!Object.prototype.hasOwnProperty.call(obj, key)) {
+                        continue;
+                    }
+
+                    const value = obj[key];
+                    const newKey = prefix ? `${prefix}.${key}` : key;
+
+                    if (value && typeof value === 'object' && !Array.isArray(value)) {
+                        const { rows: nestedFlatRows, headers: nestedHeaders } = flattenJson(value, newKey);
+                        const newResultRows = [];
+                        for (const existingRow of resultRows) {
+                            for (const nestedRow of nestedFlatRows) {
+                                newResultRows.push({ ...existingRow, ...nestedRow });
+                            }
+                        }
+                        resultRows = newResultRows;
+                        nestedHeaders.forEach(h => generatedHeaders.add(h));
+                    } else if (Array.isArray(value)) {
+                        if (value.length === 0) {
+                            for (const row of resultRows) {
+                                row[newKey] = '[]';
+                            }
+                            generatedHeaders.add(newKey);
+                        } else if (value.every(item => typeof item !== 'object' || item === null)) {
+                            for (const row of resultRows) {
+                                row[newKey] = value.join(', ');
+                            }
+                            generatedHeaders.add(newKey);
+                        } else {
+                            const newResultRows = [];
+                            for (const existingRow of resultRows) {
+                                for (let i = 0; i < value.length; i++) {
+                                    const item = value[i];
+                                    const { rows: itemFlatRows, headers: itemHeaders } = flattenJson(item, newKey);
+                                    for (const itemFlatRow of itemFlatRows) {
+                                        newResultRows.push({ ...existingRow, ...itemFlatRow });
+                                    }
+                                    itemHeaders.forEach(h => generatedHeaders.add(h));
+                                }
+                            }
+                            resultRows = newResultRows;
+                        }
+                    } else {
+                        for (const row of resultRows) {
+                            row[newKey] = value;
+                        }
+                        generatedHeaders.add(newKey);
+                    }
+                }
+                return { rows: resultRows, headers: generatedHeaders };
+            }, []);
+
+            const handleFileChange = (event) => {
+                const file = event.target.files[0];
+                if (file) {
+                    setExcelFile(file);
+                    setMessage('');
+                    setProcessedData([]);
+                    setExcelHeaders([]);
+                    setJsonColumn1Name('');
+                    setJsonColumn2Name('');
+                    setFinalOutputHeaders([]);
+
+                    const reader = new FileReader();
+                    reader.onload = (e) => {
+                        try {
+                            if (!isXLSXReady) {
+                                setMessage('XLSX library is still loading. Please wait a moment and try again.');
+                                return;
+                            }
+                            const data = new Uint8Array(e.target.result);
+                            const workbook = window.XLSX.read(data, { type: 'array' });
+                            const sheetName = workbook.SheetNames[0];
+                            const worksheet = workbook.Sheets[sheetName];
+                            const headers = window.XLSX.utils.sheet_to_json(worksheet, { header: 1 })[0];
+
+                            if (headers && headers.length > 0) {
+                                setExcelHeaders(headers);
+                                setJsonColumn1Name(headers[0]);
+                                if (headers.length > 1) {
+                                    setJsonColumn2Name(headers[1]);
+                                }
+                            } else {
+                                setMessage('No headers found in the Excel file.');
+                                setExcelHeaders([]);
+                                setJsonColumn1Name('');
+                                setJsonColumn2Name('');
+                            }
+                        } catch (error) {
+                            setMessage(`Error reading file headers: ${error.message}`);
+                            console.error('Error reading headers:', error);
+                        }
+                    };
+                    reader.readAsArrayBuffer(file);
+                } else {
+                    setExcelFile(null);
+                    setMessage('Please select an Excel file.');
+                    setExcelHeaders([]);
+                    setJsonColumn1Name('');
+                    setJsonColumn2Name('');
+                    setFinalOutputHeaders([]);
+                }
+            };
+
+            const handleJsonColumn1NameChange = (event) => {
+                setJsonColumn1Name(event.target.value);
+            };
+
+            const handleJsonColumn2NameChange = (event) => {
+                setJsonColumn2Name(event.target.value);
+            };
+
+            const processExcelFile = async () => {
+                if (!excelFile) {
+                    setMessage('Please upload an Excel file first.');
+                    return;
+                }
+                if (!jsonColumn1Name.trim() && !jsonColumn2Name.trim()) {
+                    setMessage('Please select at least one column containing JSON data.');
+                    return;
+                }
+                if (!isXLSXReady) {
+                    setMessage('XLSX library is not yet loaded. Please wait and try again.');
+                    return;
+                }
+
+                setIsLoading(true);
+                setMessage('Processing file...');
+                setProcessedData([]);
+                setFinalOutputHeaders([]);
+
+                const reader = new FileReader();
+
+                reader.onload = async (e) => {
+                    try {
+                        const data = new Uint8Array(e.target.result);
+                        const workbook = window.XLSX.read(data, { type: 'array' });
+                        const sheetName = workbook.SheetNames[0];
+                        const worksheet = workbook.Sheets[sheetName];
+
+                        const rows = window.XLSX.utils.sheet_to_json(worksheet, { header: 1 });
+
+                        if (rows.length === 0) {
+                            setMessage('Excel file is empty.');
+                            setIsLoading(false);
+                            return;
+                        }
+
+                        const originalHeaders = rows[0];
+                        const dataRows = rows.slice(1);
+
+                        const jsonColumn1Index = originalHeaders.indexOf(jsonColumn1Name);
+                        const jsonColumn2Index = originalHeaders.indexOf(jsonColumn2Name);
+
+                        if (jsonColumn1Name && jsonColumn1Index === -1) {
+                            setMessage(`Error: Column "${jsonColumn1Name}" not found in the Excel file.`);
+                            setIsLoading(false);
+                            return;
+                        }
+                        if (jsonColumn2Name && jsonColumn2Index === -1) {
+                            setMessage(`Error: Column "${jsonColumn2Name}" not found in the Excel file.`);
+                            setIsLoading(false);
+                            return;
+                        }
+
+                        let allProcessedRows = [];
+
+                        const allFlattenedHeadersFromCol1 = new Set();
+                        const allFlattenedHeadersFromCol2 = new Set();
+
+                        const addPropertiesSafely = (targetRow, sourceObject, originalInputHeaders, targetFlattenedHeadersSet) => {
+                            for (const key in sourceObject) {
+                                if (Object.prototype.hasOwnProperty.call(sourceObject, key)) {
+                                    let uniqueKey = key;
+                                    let counter = 1;
+
+                                    while (targetRow.hasOwnProperty(uniqueKey) && originalInputHeaders.includes(uniqueKey) === false) {
+                                        counter++;
+                                        uniqueKey = `${key}_v${counter}`;
+                                    }
+                                    targetRow[uniqueKey] = sourceObject[key];
+                                    targetFlattenedHeadersSet.add(uniqueKey);
+                                }
+                            }
+                        };
+
+                        for (const rowData of dataRows) {
+                            const originalRowValues = {};
+                            let jsonString1 = '';
+                            let jsonString2 = '';
+
+                            originalHeaders.forEach((header, index) => {
+                                originalRowValues[header] = rowData[index];
+                                if (header === jsonColumn1Name) {
+                                    jsonString1 = rowData[index];
+                                } else if (header === jsonColumn2Name) {
+                                    jsonString2 = rowData[index];
+                                }
+                            });
+
+                            let flattenedJsonResults1 = { rows: [{}], headers: new Set() };
+                            let flattenedJsonResults2 = { rows: [{}], headers: new Set() };
+
+                            if (jsonString1) {
+                                try {
+                                    const parsedJson1 = JSON.parse(jsonString1);
+                                    flattenedJsonResults1 = flattenJson(parsedJson1);
+                                } catch (jsonError) {
+                                    setMessage(`Error parsing JSON in column "${jsonColumn1Name}" for a row: ${jsonError.message}. Skipping this JSON data.`);
+                                }
+                            }
+
+                            if (jsonString2) {
+                                try {
+                                    const parsedJson2 = JSON.parse(jsonString2);
+                                    flattenedJsonResults2 = flattenJson(parsedJson2);
+                                } catch (jsonError) {
+                                    setMessage(`Error parsing JSON in column "${jsonColumn2Name}" for a row: ${jsonError.message}. Skipping this JSON data.`);
+                                }
+                            }
+
+                            for (const flatRow1 of flattenedJsonResults1.rows) {
+                                for (const flatRow2 of flattenedJsonResults2.rows) {
+                                    const combinedRow = { ...originalRowValues };
+
+                                    addPropertiesSafely(combinedRow, flatRow1, originalHeaders, allFlattenedHeadersFromCol1);
+
+                                    const currentCombinedRowKeys = new Set(Object.keys(combinedRow));
+                                    addPropertiesSafely(combinedRow, flatRow2, Array.from(currentCombinedRowKeys), allFlattenedHeadersFromCol2);
+
+                                    allProcessedRows.push(combinedRow);
+                                }
+                            }
+                        }
+
+                        const orderedHeaders = [];
+                        const addedToOrderedHeaders = new Set();
+
+                        originalHeaders.forEach(originalHeader => {
+                            if (originalHeader !== jsonColumn1Name && originalHeader !== jsonColumn2Name) {
+                                if (!addedToOrderedHeaders.has(originalHeader)) {
+                                    orderedHeaders.push(originalHeader);
+                                    addedToOrderedHeaders.add(originalHeader);
+                                }
+                            }
+                        });
+
+                        if (jsonColumn1Name) {
+                            if (!addedToOrderedHeaders.has(jsonColumn1Name)) {
+                                orderedHeaders.push(jsonColumn1Name);
+                                addedToOrderedHeaders.add(jsonColumn1Name);
+                            }
+                            const sortedFlat1Headers = Array.from(allFlattenedHeadersFromCol1).sort();
+                            sortedFlat1Headers.forEach(flatHeader => {
+                                if (!addedToOrderedHeaders.has(flatHeader)) {
+                                    orderedHeaders.push(flatHeader);
+                                    addedToOrderedHeaders.add(flatHeader);
+                                }
+                            });
+                        }
+
+                        if (jsonColumn2Name) {
+                            if (!addedToOrderedHeaders.has(jsonColumn2Name)) {
+                                orderedHeaders.push(jsonColumn2Name);
+                                addedToOrderedHeaders.add(jsonColumn2Name);
+                            }
+                            const sortedFlat2Headers = Array.from(allFlattenedHeadersFromCol2).sort();
+                            sortedFlat2Headers.forEach(flatHeader => {
+                                if (!addedToOrderedHeaders.has(flatHeader)) {
+                                    orderedHeaders.push(flatHeader);
+                                    addedToOrderedHeaders.add(flatHeader);
+                                }
+                            });
+                        }
+
+                        const finalProcessedRows = allProcessedRows.map(row => {
+                            const newRow = {};
+                            orderedHeaders.forEach(header => {
+                                newRow[header] = row[header] !== undefined ? row[header] : null;
+                            });
+                            return newRow;
+                        });
+
+                        if (finalProcessedRows.length > 0) {
+                            setProcessedData(finalProcessedRows);
+                            setFinalOutputHeaders(orderedHeaders);
+                            setMessage('File processed successfully! You can now download the new Excel file.');
+                        } else {
+                            setMessage('No data to process or all JSON data was invalid.');
+                        }
+                    } catch (error) {
+                        setMessage(`Error reading or processing Excel file: ${error.message}`);
+                        console.error('Excel processing error:', error);
+                    } finally {
+                        setIsLoading(false);
+                    }
+                };
+
+                reader.onerror = (error) => {
+                    setMessage(`Error reading file: ${error.message}`);
+                    setIsLoading(false);
+                };
+
+                reader.readAsArrayBuffer(excelFile);
+            };
+
+            const downloadExcel = () => {
+                if (processedData.length === 0) {
+                    setMessage('No processed data to download.');
+                    return;
+                }
+                if (!isXLSXReady) {
+                    setMessage('XLSX library is not yet loaded. Please wait and try again.');
+                    return;
+                }
+                if (finalOutputHeaders.length === 0) {
+                    setMessage('No output headers determined. Please process the file first.');
+                    return;
+                }
+
+                const ws = window.XLSX.utils.json_to_sheet(processedData, { header: finalOutputHeaders });
+                const wb = window.XLSX.utils.book_new();
+                window.XLSX.utils.book_append_sheet(wb, ws, 'Flattened Data');
+
+                window.XLSX.writeFile(wb, 'flattened_data.xlsx');
+                setMessage('Excel file downloaded successfully!');
+            };
+
+            return (
+                <div className="min-h-screen bg-gradient-to-br from-gray-900 to-blue-950 flex items-center justify-center p-4 font-inter text-gray-100">
+                    <div className="bg-gray-800 p-8 rounded-box shadow-2xl w-full max-w-2xl border border-gray-700">
+                        <h1 className="text-4xl font-extrabold text-transparent bg-clip-text bg-gradient-to-r from-purple-400 to-blue-400 mb-8 text-center">
+                            Data Flattener 3000
+                        </h1>
+
+                        <div className="mb-6">
+                            <label htmlFor="excelFile" className="block text-gray-300 text-sm font-medium mb-2">
+                                Upload Data File (.xlsx, .xls, .csv)
+                            </label>
+                            <input
+                                type="file"
+                                id="excelFile"
+                                accept=".xlsx, .xls, .csv"
+                                onChange={handleFileChange}
+                                className="w-full input-field cursor-pointer file:mr-4 file:py-2 file:px-4
+                                           file:rounded-full file:border-0
+                                           file:text-sm file:font-semibold
+                                           file:bg-gradient-to-r file:from-blue-500 file:to-purple-600 file:text-white
+                                           hover:file:from-blue-600 hover:file:to-purple-700 hover:file:shadow-lg"
+                            />
+                        </div>
+
+                        {excelHeaders.length > 0 && (
+                            <>
+                                <div className="mb-6">
+                                    <label htmlFor="jsonColumn1Name" className="block text-gray-300 text-sm font-medium mb-2">
+                                        Select Primary JSON Column
+                                    </label>
+                                    <select
+                                        id="jsonColumn1Name"
+                                        value={jsonColumn1Name}
+                                        onChange={handleJsonColumn1NameChange}
+                                        className="w-full input-field"
+                                    >
+                                        {excelHeaders.map((header, index) => (
+                                            <option key={`col1-${index}`} value={header}>
+                                                {header}
+                                            </option>
+                                        ))}
+                                    </select>
+                                </div>
+
+                                <div className="mb-6">
+                                    <label htmlFor="jsonColumn2Name" className="block text-gray-300 text-sm font-medium mb-2">
+                                        Select Secondary JSON Column (Optional)
+                                    </label>
+                                    <select
+                                        id="jsonColumn2Name"
+                                        value={jsonColumn2Name}
+                                        onChange={handleJsonColumn2NameChange}
+                                        className="w-full input-field"
+                                    >
+                                        <option value="">-- Select an optional column --</option>
+                                        {excelHeaders.map((header, index) => (
+                                            <option key={`col2-${index}`} value={header}>
+                                                {header}
+                                            </option>
+                                        ))}
+                                    </select>
+                                </div>
+                            </>
+                        )}
+
+                        <div className="flex flex-col sm:flex-row space-y-4 sm:space-y-0 sm:space-x-4 mb-6">
+                            <button
+                                onClick={processExcelFile}
+                                disabled={!excelFile || isLoading || (!jsonColumn1Name && !jsonColumn2Name) || !isXLSXReady}
+                                className="flex-1 px-6 py-3 text-white rounded-lg btn-primary disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center"
+                            >
+                                {isLoading ? (
+                                    <span className="flex items-center justify-center">
+                                        <svg className="animate-spin h-5 w-5 mr-3 text-white" viewBox="0 0 24 24">
+                                            <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
+                                            <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                                        </svg>
+                                        Processing...
+                                    </span>
+                                ) : (
+                                    'Process Data'
+                                )}
+                            </button>
+                            <button
+                                onClick={downloadExcel}
+                                disabled={processedData.length === 0 || isLoading || !isXLSXReady}
+                                className={`flex-1 px-6 py-3 text-white rounded-lg btn-secondary disabled:opacity-50 disabled:cursor-not-allowed ${processedData.length > 0 && !isLoading ? 'pulsing' : ''}`}
+                            >
+                                Download Excel
+                            </button>
+                        </div>
+
+                        {message && (
+                            <div className={`mt-4 p-3 rounded-lg text-sm ${
+                                message.includes('Error') ? 'message-error' :
+                                message.includes('Processing') ? 'message-loading' :
+                                message.includes('successfully') ? 'message-success' :
+                                'message-info'
+                            }`}>
+                                {message}
+                            </div>
+                        )}
+
+                        {!isXLSXReady && (
+                            <div className="mt-4 p-3 rounded-lg text-sm message-loading">
+                                Loading XLSX library... Please wait.
+                            </div>
+                        )}
+
+                        {processedData.length > 0 && (
+                            <div className="mt-6 p-4 rounded-lg text-sm message-success">
+                                <p>{processedData.length} rows generated in the output.</p>
+                                <p>Your data is ready! Click "Download Excel" to get your file.</p>
+                            </div>
+                        )}
+                    </div>
+                </div>
+            );
+        };
+
+        ReactDOM.render(<App />, document.getElementById('root'));
+    </script>
+</body>
+</html>
